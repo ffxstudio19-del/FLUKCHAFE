@@ -1639,9 +1639,18 @@
             const data = await res.json();
             
             if (data.status === 'success') {
-                const serverSales = data.sales || [];
+                // รวมยอดขายปัจจุบันและยอดขายย้อนหลัง (Archive) เข้าด้วยกันโดยเช็ก ID ไม่ให้ซ้ำ
+                const rawActive = data.sales || [];
+                const rawArchived = data.archivedSales || [];
+                const mergedMap = new Map();
+                rawActive.forEach(s => mergedMap.set(String(s.id).trim(), s));
+                rawArchived.forEach(s => {
+                    const idKey = String(s.id).trim();
+                    if (!mergedMap.has(idKey)) mergedMap.set(idKey, s);
+                });
+                const serverSales = Array.from(mergedMap.values());
+
                 const serverIds = new Set(serverSales.map(s => String(s.id).trim()));
-                
                 const currentLocalIds = new Set(sales.map(s => String(s.id).trim()));
                 const hasNewExternalOrder = serverSales.some(s => !currentLocalIds.has(String(s.id).trim()) && !localPendingSales.has(String(s.id).trim()));
 
@@ -1713,7 +1722,6 @@
         }
     }
 
-    // ซิงค์ทุก 15 วินาทีเมื่อผู้ใช้เปิดจออยู่
     setInterval(() => {
         if (!document.hidden) syncData(false);
     }, 15000);
@@ -2079,7 +2087,7 @@
         fetch(SCRIPT_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: 'add_expense', id: newId, name: name, cost: cost })
+            body: JSON.stringify({ action: 'add_expense', id: newId, date: newExp.date, time: newExp.time, name: name, cost: cost })
         }).catch(e => {});
     }
 
@@ -2190,10 +2198,13 @@
         const menuGrouped = { 'เครื่องดื่ม': {}, 'ของทอด/ทานเล่น': {}, 'ขนมปังปิ้ง': {}, 'อาหาร/กะเพรา': {} };
 
         displaySales.forEach(item => {
+            const status = String(item.status || '').trim().toLowerCase();
+            if (status === 'cancelled' || status === 'void') return;
+
             const unitP = Number(item.unitPrice) || 0;
             const qty = Number(item.qty) || 1;
             const price = Number(item.totalPrice) > 0 ? Number(item.totalPrice) : (unitP * qty);
-            const isQR = item.paymentMethod === 'promptpay';
+            const isQR = item.paymentMethod === 'promptpay' || item.paymentMethod === 'qr' || item.paymentMethod === 'transfer';
             totalS += price; 
             totalPieces += qty;
             if (isQR) totalQrSum += price; else totalCashSum += price;
@@ -2229,7 +2240,6 @@
         let displayTotalQr = totalQrSum;
         let displayTotalCost = totalC;
         let displayTotalPieces = totalPieces;
-        let isHistoricalMonthSelected = false;
 
         let currentHeaderTitle = "ยอดขายวันนี้";
         if (currentFilter === 'today') {
@@ -2244,90 +2254,17 @@
                 const mIndex = parseInt(selectThaiMonth.value, 10) - 1;
                 const yThai = parseInt(selectThaiYear.value, 10) + 543;
                 currentHeaderTitle = `ยอดขายเดือน ${THAI_MONTHS_FULL[mIndex]} ${yThai}`;
-
-                const targetM = `${selectThaiYear.value}-${String(selectThaiMonth.value).padStart(2, '0')}`;
-                const matchedSummary = historySummary.find(h => {
-                    const cleanHMonth = String(h.month || '').trim().substring(0, 7);
-                    return cleanHMonth === targetM;
-                });
-
-                if (matchedSummary && (displaySales.length === 0 || displayTotalSales === 0)) {
-                    isHistoricalMonthSelected = true;
-                    displayTotalSales = Number(matchedSummary.sales) || 0;
-                    displayTotalCash = Number(matchedSummary.cash) || 0;
-                    displayTotalQr = Number(matchedSummary.qr) || 0;
-                    displayTotalCost = Number(matchedSummary.cost) || 0;
-                    displayTotalPieces = Number(matchedSummary.totalQty) || 0;
-
-                    catStats['เครื่องดื่ม'].sum = Number(matchedSummary.drinkSum) || 0;
-                    catStats['เครื่องดื่ม'].count = Number(matchedSummary.drinkQty) || 0;
-                    catStats['เครื่องดื่ม'].cash = Number(matchedSummary.drinkCash) || 0;
-                    catStats['เครื่องดื่ม'].qr = Number(matchedSummary.drinkQR) || 0;
-
-                    catStats['ของทอด/ทานเล่น'].sum = Number(matchedSummary.snackSum) || 0;
-                    catStats['ของทอด/ทานเล่น'].count = Number(matchedSummary.snackQty) || 0;
-                    catStats['ของทอด/ทานเล่น'].cash = Number(matchedSummary.snackCash) || 0;
-                    catStats['ของทอด/ทานเล่น'].qr = Number(matchedSummary.snackQR) || 0;
-
-                    catStats['ขนมปังปิ้ง'].sum = Number(matchedSummary.breadSum) || 0;
-                    catStats['ขนมปังปิ้ง'].count = Number(matchedSummary.breadQty) || 0;
-                    catStats['ขนมปังปิ้ง'].cash = Number(matchedSummary.breadCash) || 0;
-                    catStats['ขนมปังปิ้ง'].qr = Number(matchedSummary.breadQR) || 0;
-
-                    catStats['อาหาร/กะเพรา'].sum = Number(matchedSummary.foodSum) || 0;
-                    catStats['อาหาร/กะเพรา'].count = Number(matchedSummary.foodQty) || 0;
-                    catStats['อาหาร/กะเพรา'].cash = Number(matchedSummary.foodCash) || 0;
-                    catStats['อาหาร/กะเพรา'].qr = Number(matchedSummary.foodQR) || 0;
-                }
             } else {
                 currentHeaderTitle = "ยอดขายประจำเดือน";
             }
         } else if (currentFilter === 'all') {
             currentHeaderTitle = "ยอดขายทั้งหมด";
-            if (historySummary.length > 0) {
-                const activeMonthSet = new Set(sales.map(s => normalizeDateStr(s.date).substring(0, 7)));
-                historySummary.forEach(h => {
-                    const cleanHMonth = String(h.month || '').trim().substring(0, 7);
-                    if (!activeMonthSet.has(cleanHMonth)) {
-                        displayTotalSales += Number(h.sales) || 0;
-                        displayTotalCash += Number(h.cash) || 0;
-                        displayTotalQr += Number(h.qr) || 0;
-                        displayTotalCost += Number(h.cost) || 0;
-                        displayTotalPieces += Number(h.totalQty) || 0;
-
-                        catStats['เครื่องดื่ม'].sum += Number(h.drinkSum) || 0;
-                        catStats['เครื่องดื่ม'].count += Number(h.drinkQty) || 0;
-                        catStats['เครื่องดื่ม'].cash += Number(h.drinkCash) || 0;
-                        catStats['เครื่องดื่ม'].qr += Number(h.drinkQR) || 0;
-
-                        catStats['ของทอด/ทานเล่น'].sum += Number(h.snackSum) || 0;
-                        catStats['ของทอด/ทานเล่น'].count += Number(h.snackQty) || 0;
-                        catStats['ของทอด/ทานเล่น'].cash += Number(h.snackCash) || 0;
-                        catStats['ของทอด/ทานเล่น'].qr += Number(h.snackQR) || 0;
-
-                        catStats['ขนมปังปิ้ง'].sum += Number(h.breadSum) || 0;
-                        catStats['ขนมปังปิ้ง'].count += Number(h.breadQty) || 0;
-                        catStats['ขนมปังปิ้ง'].cash += Number(h.breadCash) || 0;
-                        catStats['ขนมปังปิ้ง'].qr += Number(h.breadQR) || 0;
-
-                        catStats['อาหาร/กะเพรา'].sum += Number(h.foodSum) || 0;
-                        catStats['อาหาร/กะเพรา'].count += Number(h.foodQty) || 0;
-                        catStats['อาหาร/กะเพรา'].cash += Number(h.foodCash) || 0;
-                        catStats['อาหาร/กะเพรา'].qr += Number(h.foodQR) || 0;
-                    }
-                });
-            }
         }
 
         if (revenueTitleLabel) revenueTitleLabel.innerText = currentHeaderTitle;
         if (totalSales) totalSales.innerText = displayTotalSales.toLocaleString();
         
-        let subText = `ยอดขายรวม • ${displayTotalPieces} ชิ้น`;
-        if (isHistoricalMonthSelected) {
-            subText += ` (สรุปยอดจาก Archive ประจำเดือน)`;
-        } else {
-            subText += ` (${currentFilter === 'all' ? 'สะสมทั้งหมด' : displaySales.length + ' รายการ'})`;
-        }
+        let subText = `ยอดขายรวม • ${displayTotalPieces.toLocaleString()} ชิ้น (${currentFilter === 'all' ? 'สะสมทั้งหมด ' + displaySales.length.toLocaleString() + ' รายการ' : displaySales.length.toLocaleString() + ' รายการ'})`;
         if (totalSalesSub) totalSalesSub.innerText = subText;
         
         if (totalCash) totalCash.innerText = displayTotalCash.toLocaleString();
@@ -2339,37 +2276,33 @@
         const catDrinkCount = document.getElementById('catDrinkCount');
         const catDrinkPay = document.getElementById('catDrinkPay');
         if (catDrinkSum) catDrinkSum.innerText = catStats['เครื่องดื่ม'].sum.toLocaleString();
-        if (catDrinkCount) catDrinkCount.innerText = `${catStats['เครื่องดื่ม'].count} แก้ว`;
+        if (catDrinkCount) catDrinkCount.innerText = `${catStats['เครื่องดื่ม'].count.toLocaleString()} แก้ว`;
         if (catDrinkPay) catDrinkPay.innerHTML = `<span class="split-chip cash">${catStats['เครื่องดื่ม'].cash.toLocaleString()}</span><span class="split-chip qr">${catStats['เครื่องดื่ม'].qr.toLocaleString()}</span>`;
 
         const catSnackSum = document.getElementById('catSnackSum');
         const catSnackCount = document.getElementById('catSnackCount');
         const catSnackPay = document.getElementById('catSnackPay');
         if (catSnackSum) catSnackSum.innerText = catStats['ของทอด/ทานเล่น'].sum.toLocaleString();
-        if (catSnackCount) catSnackCount.innerText = `${catStats['ของทอด/ทานเล่น'].count} ชุด`;
+        if (catSnackCount) catSnackCount.innerText = `${catStats['ของทอด/ทานเล่น'].count.toLocaleString()} ชุด`;
         if (catSnackPay) catSnackPay.innerHTML = `<span class="split-chip cash">${catStats['ของทอด/ทานเล่น'].cash.toLocaleString()}</span><span class="split-chip qr">${catStats['ของทอด/ทานเล่น'].qr.toLocaleString()}</span>`;
 
         const catBreadSum = document.getElementById('catBreadSum');
         const catBreadCount = document.getElementById('catBreadCount');
         const catBreadPay = document.getElementById('catBreadPay');
         if (catBreadSum) catBreadSum.innerText = catStats['ขนมปังปิ้ง'].sum.toLocaleString();
-        if (catBreadCount) catBreadCount.innerText = `${catStats['ขนมปังปิ้ง'].count} ชิ้น`;
+        if (catBreadCount) catBreadCount.innerText = `${catStats['ขนมปังปิ้ง'].count.toLocaleString()} ชิ้น`;
         if (catBreadPay) catBreadPay.innerHTML = `<span class="split-chip cash">${catStats['ขนมปังปิ้ง'].cash.toLocaleString()}</span><span class="split-chip qr">${catStats['ขนมปังปิ้ง'].qr.toLocaleString()}</span>`;
 
         const catFoodSum = document.getElementById('catFoodSum');
         const catFoodCount = document.getElementById('catFoodCount');
         const catFoodPay = document.getElementById('catFoodPay');
         if (catFoodSum) catFoodSum.innerText = catStats['อาหาร/กะเพรา'].sum.toLocaleString();
-        if (catFoodCount) catFoodCount.innerText = `${catStats['อาหาร/กะเพรา'].count} จาน`;
+        if (catFoodCount) catFoodCount.innerText = `${catStats['อาหาร/กะเพรา'].count.toLocaleString()} จาน`;
         if (catFoodPay) catFoodPay.innerHTML = `<span class="split-chip cash">${catStats['อาหาร/กะเพรา'].cash.toLocaleString()}</span><span class="split-chip qr">${catStats['อาหาร/กะเพรา'].qr.toLocaleString()}</span>`;
 
         if (itemList) {
             if (!displaySales.length) {
-                if (isHistoricalMonthSelected) {
-                    itemList.innerHTML = '<div class="empty-placeholder">📁 ข้อมูลออเดอร์ของเดือนนี้ถูกจัดเก็บเข้า Archive เรียบร้อยแล้ว (ดูยอดสรุปได้ที่การ์ดด้านบน)</div>';
-                } else {
-                    itemList.innerHTML = '<div class="empty-placeholder">ยังไม่มีรายการขายในช่วงนี้</div>';
-                }
+                itemList.innerHTML = '<div class="empty-placeholder">ยังไม่มีรายการขายในช่วงนี้</div>';
             } else {
                 const sorted = displaySales.slice().sort((a, b) => {
                     const dateA = normalizeDateStr(a.date); const dateB = normalizeDateStr(b.date);
@@ -2453,13 +2386,13 @@
 
         if (menuSummaryList) {
             let summaryHtml = '';
-            if ((currentFilter === 'all' || isHistoricalMonthSelected) && historySummary.length > 0) {
-                summaryHtml += `<div class="summary-banner-title">📊 สรุปผลประกอบการรายเดือนย้อนหลัง</div>`;
+            if (currentFilter === 'all' && historySummary.length > 0) {
+                summaryHtml += `<div class="summary-banner-title">📊 สรุปผลประกอบการรายเดือนทั้งหมด</div>`;
                 historySummary.forEach(h => {
                     summaryHtml += `
                         <div class="summary-tile-row" style="font-size:0.8rem;">
-                            <span>🗓️ เดือน ${escapeHtml(h.month)} (${h.totalQty} ชิ้น)</span>
-                            <span>ยอด <b>฿${Number(h.sales||0).toLocaleString()}</b> (กำไร ฿${Number(h.profit||0).toLocaleString()})</span>
+                            <span>🗓️ เดือน ${escapeHtml(h.month)} (${Number(h.totalQty||0).toLocaleString()} ชิ้น)</span>
+                            <span>ยอด <b>฿${Number(h.sales||0).toLocaleString()}</b> (ทุน ฿${Number(h.cost||0).toLocaleString()} | กำไร ฿${Number(h.profit||0).toLocaleString()})</span>
                         </div>
                     `;
                 });
@@ -2470,7 +2403,7 @@
                 if (!keys.length) return '';
                 return `
                     <div class="summary-banner-title">${escapeHtml(cat)} (รวม ฿${catStats[cat].sum.toLocaleString()})</div>
-                    ${keys.map(name => `<div class="summary-tile-row"><span>${escapeHtml(name)} (x${items[name].qty})</span><span><b style="font-family:'Outfit',sans-serif;">฿${items[name].sum.toLocaleString()}</b></span></div>`).join('')}
+                    ${keys.map(name => `<div class="summary-tile-row"><span>${escapeHtml(name)} (x${items[name].qty.toLocaleString()})</span><span><b style="font-family:'Outfit',sans-serif;">฿${items[name].sum.toLocaleString()}</b></span></div>`).join('')}
                 `;
             }).join('');
 
