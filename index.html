@@ -935,6 +935,21 @@
             </div>
         </div>
 
+        <!-- All-Time / Yearly / Monthly Sub-Filter Box (แสดงเฉพาะเมื่อกดแท็บ "ทั้งหมด") -->
+        <div class="custom-filter-box" id="allHistoryFilterBox">
+            <div class="custom-filter-type-selector" style="margin-bottom:0;">
+                <button type="button" class="btn-custom-sub active" id="btnAllModeAll" onclick="switchAllSubMode('all')">🌐 ตั้งแต่เปิดร้าน</button>
+                <button type="button" class="btn-custom-sub" id="btnAllModeYear" onclick="switchAllSubMode('year')">📅 รายปี</button>
+                <button type="button" class="btn-custom-sub" id="btnAllModeMonth" onclick="switchAllSubMode('month')">🗓️ รายเดือน</button>
+            </div>
+            <div id="allYearSelectGroup" class="filter-input-group" style="display:none; margin-top:8px;">
+                <select id="selectAllHistoryYear" onchange="renderUI()"></select>
+            </div>
+            <div id="allMonthSelectGroup" class="filter-input-group" style="display:none; margin-top:8px;">
+                <select id="selectAllHistoryMonth" onchange="renderUI()"></select>
+            </div>
+        </div>
+
         <!-- Revenue Showcase Card -->
         <div class="revenue-hero-card">
             <div class="revenue-label">
@@ -1193,7 +1208,7 @@
 </div>
 
 <script>
-    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwuVtheTjpEPp33z7VswY70n-C22KfgvnmfzD7yUiyDr4VN_1XFT0zKCd4KMj4ctOMiYA/exec";
+    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbx8_1jfDOyxYUrJ10ZH3pC72-Rb2FmyVDmIfnLKiJnk7boZVzQIdG1AR1WllS6NfqVZ1A/exec";
 
     function escapeHtml(str) {
         if (!str && str !== 0) return '';
@@ -1319,6 +1334,7 @@
     let activeTab = 'history';
     let currentFilter = 'today';
     let customFilterType = 'month';
+    let allHistorySubMode = 'all'; // 'all' | 'year' | 'month'
     let isProfitShown = false;
     let isBackdateActive = false;
     let isSyncing = false;
@@ -1355,6 +1371,9 @@
     const priceSettingList = document.getElementById('priceSettingList');
     const dynamicBestsellerGrid = document.getElementById('dynamicBestsellerGrid');
     const customFilterBox = document.getElementById('customFilterBox');
+    const allHistoryFilterBox = document.getElementById('allHistoryFilterBox');
+    const selectAllHistoryYear = document.getElementById('selectAllHistoryYear');
+    const selectAllHistoryMonth = document.getElementById('selectAllHistoryMonth');
     const selectDateInput = document.getElementById('selectDateInput');
     const selectThaiMonth = document.getElementById('selectThaiMonth');
     const selectThaiYear = document.getElementById('selectThaiYear');
@@ -1426,6 +1445,50 @@
         selectThaiYear.value = String(curYear);
     }
     initThaiMonthSelector();
+
+    function populateAllHistorySelectors() {
+        if (!selectAllHistoryYear || !selectAllHistoryMonth) return;
+        const monthsSet = new Set();
+        const yearsSet = new Set();
+
+        historySummary.forEach(h => {
+            if (h.month && h.month.length >= 7) {
+                monthsSet.add(h.month.substring(0, 7));
+                yearsSet.add(h.month.substring(0, 4));
+            }
+        });
+        sales.forEach(s => {
+            const d = normalizeDateStr(s.date);
+            if (d && d.length >= 7) {
+                monthsSet.add(d.substring(0, 7));
+                yearsSet.add(d.substring(0, 4));
+            }
+        });
+        expenses.forEach(e => {
+            const d = normalizeDateStr(e.date);
+            if (d && d.length >= 7) {
+                monthsSet.add(d.substring(0, 7));
+                yearsSet.add(d.substring(0, 4));
+            }
+        });
+
+        const sortedYears = Array.from(yearsSet).sort().reverse();
+        const sortedMonths = Array.from(monthsSet).sort().reverse();
+
+        const prevYear = selectAllHistoryYear.value;
+        const prevMonth = selectAllHistoryMonth.value;
+
+        selectAllHistoryYear.innerHTML = sortedYears.map(y => `<option value="${y}">ปี พ.ศ. ${parseInt(y, 10) + 543} (${y})</option>`).join('');
+        if (prevYear && sortedYears.includes(prevYear)) selectAllHistoryYear.value = prevYear;
+
+        selectAllHistoryMonth.innerHTML = sortedMonths.map(m => {
+            const [yStr, mStr] = m.split('-');
+            const mIdx = parseInt(mStr, 10) - 1;
+            const yThai = parseInt(yStr, 10) + 543;
+            return `<option value="${m}">${THAI_MONTHS_FULL[mIdx] || mStr} ${yThai} (${m})</option>`;
+        }).join('');
+        if (prevMonth && sortedMonths.includes(prevMonth)) selectAllHistoryMonth.value = prevMonth;
+    }
 
     function applyThaiMonthFilter() {
         customFilterType = 'month';
@@ -1639,17 +1702,7 @@
             const data = await res.json();
             
             if (data.status === 'success') {
-                // รวมยอดขายปัจจุบันและยอดขายย้อนหลัง (Archive) เข้าด้วยกันโดยเช็ก ID ไม่ให้ซ้ำ
-                const rawActive = data.sales || [];
-                const rawArchived = data.archivedSales || [];
-                const mergedMap = new Map();
-                rawActive.forEach(s => mergedMap.set(String(s.id).trim(), s));
-                rawArchived.forEach(s => {
-                    const idKey = String(s.id).trim();
-                    if (!mergedMap.has(idKey)) mergedMap.set(idKey, s);
-                });
-                const serverSales = Array.from(mergedMap.values());
-
+                const serverSales = data.sales || [];
                 const serverIds = new Set(serverSales.map(s => String(s.id).trim()));
                 const currentLocalIds = new Set(sales.map(s => String(s.id).trim()));
                 const hasNewExternalOrder = serverSales.some(s => !currentLocalIds.has(String(s.id).trim()) && !localPendingSales.has(String(s.id).trim()));
@@ -1688,6 +1741,7 @@
                 }
                 
                 saveLocalBackup();
+                populateAllHistorySelectors();
 
                 if (manual || currentSig !== lastDataSignature) {
                     lastDataSignature = currentSig;
@@ -1730,6 +1784,7 @@
         if (!document.hidden) syncData(false);
     });
 
+    populateAllHistorySelectors();
     syncData(true);
     renderUI();
 
@@ -1909,6 +1964,26 @@
         document.querySelectorAll('.filter-chip').forEach(b => b.classList.remove('active'));
         if (btn) btn.classList.add('active');
         if (customFilterBox) customFilterBox.style.display = filter === 'custom' ? 'block' : 'none';
+        if (allHistoryFilterBox) {
+            allHistoryFilterBox.style.display = filter === 'all' ? 'block' : 'none';
+            if (filter === 'all') populateAllHistorySelectors();
+        }
+        renderUI();
+    }
+
+    function switchAllSubMode(mode) {
+        allHistorySubMode = mode;
+        const btnAll = document.getElementById('btnAllModeAll');
+        const btnYear = document.getElementById('btnAllModeYear');
+        const btnMonth = document.getElementById('btnAllModeMonth');
+        const yearGroup = document.getElementById('allYearSelectGroup');
+        const monthGroup = document.getElementById('allMonthSelectGroup');
+
+        if (btnAll) btnAll.classList.toggle('active', mode === 'all');
+        if (btnYear) btnYear.classList.toggle('active', mode === 'year');
+        if (btnMonth) btnMonth.classList.toggle('active', mode === 'month');
+        if (yearGroup) yearGroup.style.display = mode === 'year' ? 'block' : 'none';
+        if (monthGroup) monthGroup.style.display = mode === 'month' ? 'block' : 'none';
         renderUI();
     }
 
@@ -2175,7 +2250,15 @@
                 filterFn = it => normalizeDateStr(it.date).substring(0, 7) === targetM;
             }
         } else if (currentFilter === 'all') {
-            filterFn = () => true;
+            if (allHistorySubMode === 'year' && selectAllHistoryYear && selectAllHistoryYear.value) {
+                const targetY = selectAllHistoryYear.value;
+                filterFn = it => normalizeDateStr(it.date).substring(0, 4) === targetY;
+            } else if (allHistorySubMode === 'month' && selectAllHistoryMonth && selectAllHistoryMonth.value) {
+                const targetM = selectAllHistoryMonth.value;
+                filterFn = it => normalizeDateStr(it.date).substring(0, 7) === targetM;
+            } else {
+                filterFn = () => true;
+            }
         }
 
         return { 
@@ -2241,6 +2324,55 @@
         let displayTotalCost = totalC;
         let displayTotalPieces = totalPieces;
 
+        // ผสานข้อมูลสรุปย้อนหลัง (historySummary) เมื่ออยู่แท็บ "ทั้งหมด" เพื่อรวมยอดเดือนที่ถูก Archive ไปแล้วโดยไม่ซ้ำซ้อน
+        if (currentFilter === 'all' && historySummary.length > 0) {
+            const activeMonths = new Set();
+            sales.forEach(s => {
+                const m = normalizeDateStr(s.date).substring(0, 7);
+                if (m && m.length === 7) activeMonths.add(m);
+            });
+
+            let targetSummaries = [];
+            if (allHistorySubMode === 'all') {
+                targetSummaries = historySummary.filter(h => !activeMonths.has(h.month));
+            } else if (allHistorySubMode === 'year' && selectAllHistoryYear && selectAllHistoryYear.value) {
+                const targetY = selectAllHistoryYear.value;
+                targetSummaries = historySummary.filter(h => h.month.startsWith(targetY) && !activeMonths.has(h.month));
+            } else if (allHistorySubMode === 'month' && selectAllHistoryMonth && selectAllHistoryMonth.value) {
+                const targetM = selectAllHistoryMonth.value;
+                if (!activeMonths.has(targetM)) {
+                    targetSummaries = historySummary.filter(h => h.month === targetM);
+                }
+            }
+
+            targetSummaries.forEach(h => {
+                displayTotalSales += Number(h.sales) || 0;
+                displayTotalCash += Number(h.cash) || 0;
+                displayTotalQr += Number(h.qr) || 0;
+                displayTotalPieces += Number(h.totalQty) || 0;
+
+                catStats['เครื่องดื่ม'].sum += Number(h.drinkSum) || 0;
+                catStats['เครื่องดื่ม'].count += Number(h.drinkQty) || 0;
+                catStats['เครื่องดื่ม'].cash += Number(h.drinkCash) || 0;
+                catStats['เครื่องดื่ม'].qr += Number(h.drinkQR) || 0;
+
+                catStats['ของทอด/ทานเล่น'].sum += Number(h.snackSum) || 0;
+                catStats['ของทอด/ทานเล่น'].count += Number(h.snackQty) || 0;
+                catStats['ของทอด/ทานเล่น'].cash += Number(h.snackCash) || 0;
+                catStats['ของทอด/ทานเล่น'].qr += Number(h.snackQR) || 0;
+
+                catStats['ขนมปังปิ้ง'].sum += Number(h.breadSum) || 0;
+                catStats['ขนมปังปิ้ง'].count += Number(h.breadQty) || 0;
+                catStats['ขนมปังปิ้ง'].cash += Number(h.breadCash) || 0;
+                catStats['ขนมปังปิ้ง'].qr += Number(h.breadQR) || 0;
+
+                catStats['อาหาร/กะเพรา'].sum += Number(h.foodSum) || 0;
+                catStats['อาหาร/กะเพรา'].count += Number(h.foodQty) || 0;
+                catStats['อาหาร/กะเพรา'].cash += Number(h.foodCash) || 0;
+                catStats['อาหาร/กะเพรา'].qr += Number(h.foodQR) || 0;
+            });
+        }
+
         let currentHeaderTitle = "ยอดขายวันนี้";
         if (currentFilter === 'today') {
             currentHeaderTitle = "ยอดขายวันนี้";
@@ -2258,13 +2390,20 @@
                 currentHeaderTitle = "ยอดขายประจำเดือน";
             }
         } else if (currentFilter === 'all') {
-            currentHeaderTitle = "ยอดขายทั้งหมด";
+            if (allHistorySubMode === 'year' && selectAllHistoryYear && selectAllHistoryYear.value) {
+                currentHeaderTitle = `ยอดขายรวมปี พ.ศ. ${parseInt(selectAllHistoryYear.value, 10) + 543}`;
+            } else if (allHistorySubMode === 'month' && selectAllHistoryMonth && selectAllHistoryMonth.value) {
+                const [yStr, mStr] = selectAllHistoryMonth.value.split('-');
+                currentHeaderTitle = `ยอดขายเดือน ${THAI_MONTHS_FULL[parseInt(mStr, 10) - 1]} ${parseInt(yStr, 10) + 543}`;
+            } else {
+                currentHeaderTitle = "ยอดขายทั้งหมดตั้งแต่เปิดร้าน";
+            }
         }
 
         if (revenueTitleLabel) revenueTitleLabel.innerText = currentHeaderTitle;
         if (totalSales) totalSales.innerText = displayTotalSales.toLocaleString();
         
-        let subText = `ยอดขายรวม • ${displayTotalPieces.toLocaleString()} ชิ้น (${currentFilter === 'all' ? 'สะสมทั้งหมด ' + displaySales.length.toLocaleString() + ' รายการ' : displaySales.length.toLocaleString() + ' รายการ'})`;
+        let subText = `ยอดขายรวม • ${displayTotalPieces.toLocaleString()} ชิ้น (${currentFilter === 'all' ? 'รวมยอดสะสมทุกเดือน' : displaySales.length.toLocaleString() + ' รายการ'})`;
         if (totalSalesSub) totalSalesSub.innerText = subText;
         
         if (totalCash) totalCash.innerText = displayTotalCash.toLocaleString();
@@ -2302,7 +2441,7 @@
 
         if (itemList) {
             if (!displaySales.length) {
-                itemList.innerHTML = '<div class="empty-placeholder">ยังไม่มีรายการขายในช่วงนี้</div>';
+                itemList.innerHTML = '<div class="empty-placeholder">' + (currentFilter === 'all' && displayTotalSales > 0 ? 'ยอดขายเดือนเก่าถูกจัดเก็บเข้าตารางสรุปรายเดือนแล้ว (ดูยอดรวมด้านบนหรือแท็บสรุปเมนู)' : 'ยังไม่มีรายการขายในช่วงนี้') + '</div>';
             } else {
                 const sorted = displaySales.slice().sort((a, b) => {
                     const dateA = normalizeDateStr(a.date); const dateB = normalizeDateStr(b.date);
@@ -2387,15 +2526,34 @@
         if (menuSummaryList) {
             let summaryHtml = '';
             if (currentFilter === 'all' && historySummary.length > 0) {
-                summaryHtml += `<div class="summary-banner-title">📊 สรุปผลประกอบการรายเดือนทั้งหมด</div>`;
-                historySummary.forEach(h => {
-                    summaryHtml += `
-                        <div class="summary-tile-row" style="font-size:0.8rem;">
-                            <span>🗓️ เดือน ${escapeHtml(h.month)} (${Number(h.totalQty||0).toLocaleString()} ชิ้น)</span>
-                            <span>ยอด <b>฿${Number(h.sales||0).toLocaleString()}</b> (ทุน ฿${Number(h.cost||0).toLocaleString()} | กำไร ฿${Number(h.profit||0).toLocaleString()})</span>
-                        </div>
-                    `;
-                });
+                let filteredHistory = historySummary.slice().sort((a, b) => b.month.localeCompare(a.month));
+                if (allHistorySubMode === 'year' && selectAllHistoryYear && selectAllHistoryYear.value) {
+                    filteredHistory = filteredHistory.filter(h => h.month.startsWith(selectAllHistoryYear.value));
+                } else if (allHistorySubMode === 'month' && selectAllHistoryMonth && selectAllHistoryMonth.value) {
+                    filteredHistory = filteredHistory.filter(h => h.month === selectAllHistoryMonth.value);
+                }
+
+                if (filteredHistory.length > 0) {
+                    summaryHtml += `<div class="summary-banner-title">📊 สรุปผลประกอบการรายเดือน</div>`;
+                    filteredHistory.forEach(h => {
+                        const [yStr, mStr] = h.month.split('-');
+                        const thaiMonthLabel = (yStr && mStr) ? `${THAI_MONTHS_SHORT[parseInt(mStr,10)-1]} ${String(parseInt(yStr,10)+543).slice(-2)}` : h.month;
+                        const profitVal = Number(h.profit || 0);
+                        const profitColor = profitVal >= 0 ? 'var(--success-color)' : 'var(--danger-color)';
+                        summaryHtml += `
+                            <div class="summary-tile-row" style="font-size:0.78rem; flex-direction:column; align-items:stretch; gap:3px;">
+                                <div style="display:flex; justify-content:space-between;">
+                                    <span style="font-weight:700; color:var(--brand-accent);">🗓️ ${escapeHtml(thaiMonthLabel)} (${Number(h.totalQty||0).toLocaleString()} ชิ้น)</span>
+                                    <span style="font-weight:700;">ยอด ฿${Number(h.sales||0).toLocaleString()}</span>
+                                </div>
+                                <div style="display:flex; justify-content:space-between; font-size:0.72rem; color:var(--text-secondary);">
+                                    <span>ทุน ฿${Number(h.cost||0).toLocaleString()}</span>
+                                    <span style="color:${profitColor}; font-weight:600;">กำไรสุทธิ ฿${profitVal.toLocaleString()}</span>
+                                </div>
+                            </div>
+                        `;
+                    });
+                }
             }
 
             summaryHtml += Object.entries(menuGrouped).map(([cat, items]) => {
